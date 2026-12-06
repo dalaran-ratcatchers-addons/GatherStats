@@ -10,7 +10,7 @@ local CRAFT_PER_LINE = 8
 local PANEL_GAP = 24
 local SECTION_GAP = 8
 local PAD = 12
-local TOP = 32
+local TOP = 60
 local BOTTOM = 40
 
 local db
@@ -18,7 +18,7 @@ local Refresh
 
 -- ** Categories **
 
-local CATEGORIES = { "Ore", "Bars", "Stone", "Gems", "Metal & Stone", "Herbs", "Leather", "Cloth", "Elemental" }
+local CATEGORIES = { "Ore", "Bars", "Stone", "Gems", "Metal & Stone", "Herbs", "Leather", "Cloth", "Elemental", "Cooking" }
 
 -- Known vanilla materials, listed in tier order so they sort naturally
 local KNOWN, ORDER = {}, {}
@@ -40,6 +40,13 @@ Add("Herbs", { 2447, 765, 2449, 785, 2450, 2452, 3820, 2453, 3355, 3369, 3356, 3
 Add("Leather", { 2934, 783, 2318, 4232, 2319, 4235, 4234, 8169, 4304, 8171, 8170 })
 Add("Cloth", { 2589, 2592, 4306, 4338, 14047, 14256, 14342 })
 Add("Elemental", { 7067, 7068, 7069, 7070 })
+-- Cooking: meat and other drops, then raw fish, then vendor spices
+Add("Cooking", { 769, 2672, 2886, 2673, 2674, 2675, 723, 729, 730, 731, 1015, 1080, 1081, 2677, 2924, 3173, 3404,
+	3667, 3685, 3712, 3730, 3731, 5465, 5467, 5469, 5470, 5471, 5503, 5504, 6889, 7974, 12037, 12184, 12202, 12203,
+	12204, 12205, 12206, 12207, 12208, 20424 })
+Add("Cooking", { 6291, 6303, 6289, 6317, 6361, 6308, 6362, 21071, 8365, 6358, 6359, 4603, 21153, 13754, 13755, 13756,
+	13758, 13759, 13760, 13888, 13889 })
+Add("Cooking", { 2678, 2692, 3713 })
 
 -- Crafted intermediate materials, shown in the right-hand panel. reagents = { itemID, count, ... }
 local CRAFTED = {
@@ -123,7 +130,7 @@ end
 
 -- Anything else that is a Trade Good of these subclasses is picked up too (scales, essences, new items...)
 local TRADEGOODS = Enum.ItemClass and Enum.ItemClass.Tradegoods or 7
-local SUBCLASS_CATEGORY = { [5] = "Cloth", [6] = "Leather", [7] = "Metal & Stone", [9] = "Herbs", [10] = "Elemental" }
+local SUBCLASS_CATEGORY = { [5] = "Cloth", [6] = "Leather", [7] = "Metal & Stone", [8] = "Cooking", [9] = "Herbs", [10] = "Elemental" }
 
 local GetItemInfoInstant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
 
@@ -355,11 +362,26 @@ local function GetButton(i)
 	return button
 end
 
+-- Search: items whose name doesn't contain the text are greyed out
+local searchText = ""
+
+local function Matches(id)
+	if searchText == "" then return true end
+	return ItemName(id):lower():find(searchText, 1, true) ~= nil
+end
+
+local function ApplyDim(button)
+	local match = Matches(button.itemID)
+	local dim = button.owned == 0 or not match
+	button.icon:SetDesaturated(dim)
+	button:SetAlpha(not match and 0.2 or (button.owned == 0 and 0.45) or 1)
+end
+
 local function SetupButton(button, id, owned)
 	button.itemID = id
+	button.owned = owned
 	button.icon:SetTexture(C_Item.GetItemIconByID(id))
-	button.icon:SetDesaturated(owned == 0)
-	button:SetAlpha(owned == 0 and 0.45 or 1)
+	ApplyDim(button)
 	button.count:SetText(Short(owned))
 
 	local quality = C_Item.GetItemQualityByID(id)
@@ -370,9 +392,20 @@ local function SetupButton(button, id, owned)
 	else
 		button.border:Hide()
 	end
-	ItemName(id)	-- warm the name cache for the tooltip
+	ItemName(id)	-- warm the name cache for the tooltip and search
 	button:Show()
 end
+
+local searchBox = CreateFrame("EditBox", "GatherStatsSearchBox", UI, "SearchBoxTemplate")
+searchBox:SetSize(220, 20)
+searchBox:SetPoint("TOPLEFT", PAD + 10, -30)
+searchBox:SetAutoFocus(false)
+searchBox:HookScript("OnTextChanged", function(self)
+	searchText = strtrim(self:GetText() or ""):lower()
+	for _, button in ipairs(buttonPool) do
+		if button:IsShown() then ApplyDim(button) end
+	end
+end)
 
 local divider = UI:CreateTexture(nil, "ARTWORK")
 divider:SetWidth(1)

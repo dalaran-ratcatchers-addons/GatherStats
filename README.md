@@ -9,10 +9,11 @@ GatherStats är ett World of Warcraft-tillägg som samlar en översikt över din
 
 ## Funktioner
 
-- Visar totalantal för malm, metalltackor, sten, ädelstenar, örter, läder, tyg och elementära material.
+- Visar totalantal för malm, metalltackor, sten, ädelstenar, örter, läder, tyg, elementära material och matlagningsmaterial (kött, rå fisk, kryddor).
 - Visar fördelningen per karaktär och förvaringsplats när du håller muspekaren över ett föremål.
 - Har en separat panel för utvalda tillverkade föremål inom Blacksmithing, Engineering, Leatherworking och Tailoring.
 - Visar receptens materialbehov och hur många tillverkningar de samlade materialen räcker till.
+- Har en sökruta högst upp: föremål vars namn inte matchar söktexten grås ut.
 - Kan filtrera översikten till aktuell realm.
 - Uppdateras automatiskt när Syndicator rapporterar ändringar i väskor eller post.
 
