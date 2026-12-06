@@ -1,3 +1,5 @@
+[Curseforge](https://www.curseforge.com/wow/addons/gatherstats)
+
 # GatherStats
 
 GatherStats är ett World of Warcraft-tillägg som samlar en översikt över dina karaktärers material i ett enda fönster. Uppgifterna hämtas från **Syndicator** och omfattar väskor, bank och post.
