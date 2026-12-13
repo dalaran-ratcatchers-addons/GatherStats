@@ -128,6 +128,59 @@ for _, p in ipairs(CRAFTED) do
 	end
 end
 
+local CRAFTED_SECTIONS = {}
+for _, p in ipairs(CRAFTED) do
+	local items = {}
+	for _, entry in ipairs(p.items) do table.insert(items, entry[1]) end
+	table.insert(CRAFTED_SECTIONS, { category = p.profession, items = items })
+end
+
+-- ** Writs & Waylaid Crates (second tab) **
+-- showAll: list every item (dimmed when you have none); otherwise only the ones you own
+local function Range(from, to)
+	local ids = {}
+	for id = from, to do table.insert(ids, id) end
+	return ids
+end
+
+local WRIT_SECTIONS = {
+	{ name = "Apprentice", showAll = true, ids = { 248682, 248683, 248684, 248685, 248702, 248703, 248704 } },
+	{ name = "Journeyman", showAll = true, ids = { 248686, 248687, 248688, 248689, 248705, 248706, 248707 } },
+	{ name = "Expert", showAll = true, ids = { 248690, 248691, 248692, 248693, 248694, 248708, 248709, 248710 } },
+	{ name = "Artisan", showAll = true, ids = { 248695, 248696, 248697, 248698, 248699, 248711, 248712, 248713 } },
+	{ name = "Other crates", ids = { 248549, 275642 } },
+	{ name = "Sealed Writs", showAll = true, ids = { 262887, 262888, 262889, 262890, 248206 } },
+	{ name = "Craftsman's Writs", ids = Range(264011, 264160) },
+}
+local OTHER_CRATES, SEALED_WRITS, CRAFTSMAN_WRITS = 5, 6, 7
+
+local WRIT_OF = {}	-- itemID -> index in WRIT_SECTIONS
+for i, s in ipairs(WRIT_SECTIONS) do
+	for _, id in ipairs(s.ids) do
+		WRIT_OF[id] = i
+		nextOrder = nextOrder + 1
+		ORDER[id] = nextOrder
+	end
+end
+
+-- Writs and crates not in the lists above (added in a later patch) are recognised by name
+local function MatchWritLink(id, link)
+	if not link then return false end
+	local section
+	if link:find("|h%[Craftsman's Writ") then
+		section = CRAFTSMAN_WRITS
+	elseif link:find("|h%[Sealed [^%]]*Writ%]") then
+		section = SEALED_WRITS
+	elseif link:find("|h%[Waylaid ") then
+		section = OTHER_CRATES
+	else
+		return false
+	end
+	WRIT_OF[id] = section
+	table.insert(WRIT_SECTIONS[section].ids, id)
+	return true
+end
+
 -- Anything else that is a Trade Good of these subclasses is picked up too (scales, essences, new items...)
 local TRADEGOODS = Enum.ItemClass and Enum.ItemClass.Tradegoods or 7
 local SUBCLASS_CATEGORY = { [5] = "Cloth", [6] = "Leather", [7] = "Metal & Stone", [8] = "Cooking", [9] = "Herbs", [10] = "Elemental" }
@@ -175,7 +228,7 @@ local function Collect()
 			local found = false
 			local function Count(slot, source)
 				local id = slot.itemID
-				if id and (WATCH[id] or Categorize(id)) then
+				if id and (WATCH[id] or WRIT_OF[id] or Categorize(id) or MatchWritLink(id, slot.itemLink)) then
 					local entry = counts[id] or { total = 0, byChar = {} }
 					counts[id] = entry
 					local c = entry.byChar[key] or { total = 0, bags = 0, bank = 0, mail = 0 }
@@ -230,6 +283,18 @@ local function BuildSections(counts)
 	return sections
 end
 
+local function BuildWritSections(counts)
+	local sections = {}
+	for _, s in ipairs(WRIT_SECTIONS) do
+		local items = {}
+		for _, id in ipairs(s.ids) do
+			if s.showAll or counts[id] then table.insert(items, id) end
+		end
+		if #items > 0 then table.insert(sections, { category = s.name, items = items }) end
+	end
+	return sections
+end
+
 -- ** Formatting **
 
 local function Short(n)
@@ -250,9 +315,35 @@ local function ItemName(id)
 	return name
 end
 
+-- ** Prices (Auctionator) **
+
+-- Latest auction price in copper from Auctionator's scan data, or nil (not installed / never seen on the AH)
+local function Price(id)
+	local api = Auctionator and Auctionator.API and Auctionator.API.v1
+	if not api or not api.GetAuctionPriceByItemID then return nil end
+	local ok, price = pcall(api.GetAuctionPriceByItemID, "GatherStats", id)
+	if ok and type(price) == "number" and price > 0 then return price end
+	return nil
+end
+
+-- Compact price for the icon corner: 125g, 4.5g, 36s, 80c
+local function ShortPrice(copper)
+	if not copper then return "" end
+	if copper >= 100000 then return string.format("|cffffd100%dg|r", math.floor(copper / 10000)) end
+	if copper >= 10000 then return string.format("|cffffd100%.1fg|r", math.floor(copper / 1000) / 10) end
+	if copper >= 100 then return string.format("|cffc7c7cf%ds|r", math.floor(copper / 100)) end
+	return string.format("|cffeda55f%dc|r", copper)
+end
+
+local function Money(copper)
+	copper = math.floor(copper + 0.5)
+	if GetMoneyString then return GetMoneyString(copper, true) end
+	return (C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString or GetCoinTextureString)(copper)
+end
+
 -- ** UI **
 
-local UI = CreateFrame("Frame", "GatherStatsFrame", UIParent, "BasicFrameTemplateWithInset")
+local UI =CreateFrame("Frame", "GatherStatsFrame", UIParent, "BasicFrameTemplateWithInset")
 UI:SetPoint("CENTER")
 UI:SetFrameStrata("DIALOG")
 UI:SetMovable(true)
@@ -283,6 +374,10 @@ realmCheck:SetPoint("BOTTOMRIGHT", -110, 8)
 local realmLabel = UI:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 realmLabel:SetPoint("LEFT", realmCheck, "RIGHT", 2, 0)
 realmLabel:SetText("This realm only")
+-- keep the (now longer) footer from running under the checkbox
+footer:SetPoint("RIGHT", realmCheck, "LEFT", -8, 0)
+footer:SetJustifyH("LEFT")
+footer:SetWordWrap(false)
 realmCheck:SetScript("OnClick", function(self)
 	db.realmOnly = self:GetChecked() and true or false
 	Refresh()
@@ -308,7 +403,6 @@ local function ShowItemTooltip(button)
 	local id = button.itemID
 	local entry = current.counts[id]
 	local reagents = RECIPES[id]
-	if not entry and not reagents then return end
 
 	GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
 	GameTooltip:AddDoubleLine(ItemName(id), Owned(id), 1, 0.82, 0, 1, 1, 1)
@@ -320,16 +414,39 @@ local function ShowItemTooltip(button)
 		end
 	end
 
+	GameTooltip:AddLine(" ")
+	local price = Price(id)
+	if price then
+		GameTooltip:AddDoubleLine("Auction price (each)", Money(price), 1, 0.82, 0, 1, 1, 1)
+		if Owned(id) > 0 then
+			GameTooltip:AddDoubleLine("Value of all", Money(price * Owned(id)), 1, 0.82, 0, 1, 1, 1)
+		end
+	else
+		GameTooltip:AddLine("No Auctionator price (scan the auction house)", 0.5, 0.5, 0.5)
+	end
+
 	if reagents then
 		GameTooltip:AddLine(" ")
 		GameTooltip:AddLine("Reagents")
+		local cost, unpriced = 0, false
 		for i = 1, #reagents, 2 do
 			local have, need = Owned(reagents[i]), reagents[i + 1]
 			local color = have >= need and "|cff20ff20" or "|cffff4040"
 			GameTooltip:AddDoubleLine(string.format("%dx %s", need, ItemName(reagents[i])),
 				string.format("%s%d|r", color, have), 1, 1, 1)
+			local reagentPrice = Price(reagents[i])
+			if reagentPrice then cost = cost + reagentPrice * need else unpriced = true end
 		end
 		GameTooltip:AddDoubleLine("Can make (all characters)", CanMake(reagents), 1, 0.82, 0, 1, 1, 1)
+		if cost > 0 then
+			GameTooltip:AddDoubleLine(unpriced and "Reagent cost (some unpriced)" or "Reagent cost",
+				Money(cost), 1, 0.82, 0, 1, 1, 1)
+			if price and not unpriced then
+				local profit = price - cost
+				GameTooltip:AddDoubleLine(profit >= 0 and "Profit per craft" or "Loss per craft",
+					Money(math.abs(profit)), 1, 0.82, 0, profit >= 0 and 0.2 or 1, profit >= 0 and 1 or 0.25, 0.25)
+			end
+		end
 	end
 	GameTooltip:Show()
 end
@@ -348,6 +465,8 @@ local function GetButton(i)
 	button.border:SetTexture("Interface\\Common\\WhiteIconFrame")
 	button.count = button:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
 	button.count:SetPoint("BOTTOMRIGHT", -2, 2)
+	button.price = button:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+	button.price:SetPoint("TOPLEFT", 2, -2)
 	button:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
 	button:SetScript("OnEnter", ShowItemTooltip)
 	button:SetScript("OnLeave", GameTooltip_Hide)
@@ -383,6 +502,7 @@ local function SetupButton(button, id, owned)
 	button.icon:SetTexture(C_Item.GetItemIconByID(id))
 	ApplyDim(button)
 	button.count:SetText(Short(owned))
+	button.price:SetText(ShortPrice(Price(id)))
 
 	local quality = C_Item.GetItemQualityByID(id)
 	local color = quality and quality > 1 and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
@@ -420,6 +540,59 @@ local function GetLabel(i)
 	return label
 end
 
+-- Lays out sections ({ category, items }) as label + icon rows from (x, y); returns the new y and pool counts
+local function DrawSections(sections, x, y, perLine, b, l)
+	for _, s in ipairs(sections) do
+		l = l + 1
+		local label = GetLabel(l)
+		label:ClearAllPoints()
+		label:SetPoint("TOPLEFT", x + 4, -(y + (ICON - 12) / 2))
+		label:SetText(s.category)
+		label:Show()
+		for j, id in ipairs(s.items) do
+			b = b + 1
+			local button = GetButton(b)
+			local col = (j - 1) % perLine
+			local line = math.floor((j - 1) / perLine)
+			button:ClearAllPoints()
+			button:SetPoint("TOPLEFT", x + LABEL_W + col * (ICON + GAP), -(y + line * (ICON + GAP)))
+			SetupButton(button, id, Owned(id))
+		end
+		y = y + math.ceil(#s.items / perLine) * (ICON + GAP) + SECTION_GAP
+	end
+	return y, b, l
+end
+
+-- ** Tabs (down the left side of the window) **
+
+local TABS = {
+	{ key = "materials", text = "Materials", noun = "materials",
+		empty = "No gathered materials found.\nLog in on your characters (and open their banks) so Syndicator can record them." },
+	{ key = "writs", text = "Writs & Crates", noun = "writs and crates",
+		empty = "No writs or Waylaid Crates found on your characters." },
+}
+local TAB_W, TAB_H = 120, 26
+UI:SetClampRectInsets(-TAB_W, 0, 0, 0)	-- keep the tabs on screen too
+
+local function CurrentTab()
+	for _, t in ipairs(TABS) do
+		if t.key == db.tab then return t end
+	end
+	return TABS[1]
+end
+
+for i, t in ipairs(TABS) do
+	local tab = CreateFrame("Button", nil, UI, "UIPanelButtonTemplate")
+	tab:SetSize(TAB_W, TAB_H)
+	tab:SetPoint("TOPRIGHT", UI, "TOPLEFT", 2, -(TOP - 2) - (i - 1) * (TAB_H + 4))
+	tab:SetText(t.text)
+	tab:SetScript("OnClick", function()
+		db.tab = t.key
+		Refresh()
+	end)
+	t.button = tab
+end
+
 Refresh = function()
 	if not UI:IsShown() then return end
 	namesPending = false
@@ -427,70 +600,73 @@ Refresh = function()
 
 	local counts, chars = Collect()
 	current.counts, current.chars = counts, chars
-	local sections = BuildSections(counts)
 
-	local widest = 0
-	for _, s in ipairs(sections) do
-		widest = math.max(widest, math.min(#s.items, MAX_PER_LINE))
+	local tab = CurrentTab()
+	for _, t in ipairs(TABS) do
+		if t == tab then t.button:LockHighlight() else t.button:UnlockHighlight() end
 	end
 
-	local y = TOP
-	local b = 0
-	local itemCount = 0
-	for i, s in ipairs(sections) do
-		local label = GetLabel(i)
-		label:SetPoint("TOPLEFT", PAD + 4, -(y + (ICON - 12) / 2))
-		label:SetText(s.category)
-		label:Show()
-
-		for j, id in ipairs(s.items) do
-			b = b + 1
-			local button = GetButton(b)
-			local col = (j - 1) % MAX_PER_LINE
-			local line = math.floor((j - 1) / MAX_PER_LINE)
-			button:SetPoint("TOPLEFT", PAD + LABEL_W + col * (ICON + GAP), -(y + line * (ICON + GAP)))
-			SetupButton(button, id, counts[id].total)
+	local sections, width, height, b, l, y
+	if tab.key == "writs" then
+		sections = BuildWritSections(counts)
+		y, b, l = DrawSections(sections, PAD, TOP, MAX_PER_LINE, 0, 0)
+		divider:Hide()
+		width = PAD + LABEL_W + MAX_PER_LINE * (ICON + GAP) + PAD
+		height = math.max(160, y + BOTTOM)
+	else
+		sections = BuildSections(counts)
+		local widest = 0
+		for _, s in ipairs(sections) do
+			widest = math.max(widest, math.min(#s.items, MAX_PER_LINE))
 		end
-		itemCount = itemCount + #s.items
+		y, b, l = DrawSections(sections, PAD, TOP, MAX_PER_LINE, 0, 0)
 
-		local lines = math.ceil(#s.items / MAX_PER_LINE)
-		y = y + lines * (ICON + GAP) + SECTION_GAP
-	end
+		-- right-hand panel: crafted materials per profession, all shown (dimmed when you have none)
+		local panelX = PAD + LABEL_W + math.max(widest, 6) * (ICON + GAP) + PANEL_GAP
+		divider:ClearAllPoints()
+		divider:SetPoint("TOPLEFT", panelX - PANEL_GAP / 2, -TOP)
+		divider:SetPoint("BOTTOMLEFT", panelX - PANEL_GAP / 2, BOTTOM)
+		divider:Show()
+		local craftY
+		craftY, b, l = DrawSections(CRAFTED_SECTIONS, panelX - 4, TOP, CRAFT_PER_LINE, b, l)
 
-	-- right-hand panel: crafted materials per profession, all shown (dimmed when you have none)
-	local leftWidth = LABEL_W + math.max(widest, 6) * (ICON + GAP)
-	local panelX = PAD + leftWidth + PANEL_GAP
-	divider:SetPoint("TOPLEFT", panelX - PANEL_GAP / 2, -TOP)
-	divider:SetPoint("BOTTOMLEFT", panelX - PANEL_GAP / 2, BOTTOM)
-	local craftY = TOP
-	local l = #sections
-	for _, p in ipairs(CRAFTED) do
-		l = l + 1
-		local label = GetLabel(l)
-		label:SetPoint("TOPLEFT", panelX, -(craftY + (ICON - 12) / 2))
-		label:SetText(p.profession)
-		label:Show()
-		for j, entry in ipairs(p.items) do
-			b = b + 1
-			local button = GetButton(b)
-			local col = (j - 1) % CRAFT_PER_LINE
-			local line = math.floor((j - 1) / CRAFT_PER_LINE)
-			button:SetPoint("TOPLEFT", panelX + LABEL_W + col * (ICON + GAP), -(craftY + line * (ICON + GAP)))
-			SetupButton(button, entry[1], Owned(entry[1]))
-		end
-		craftY = craftY + math.ceil(#p.items / CRAFT_PER_LINE) * (ICON + GAP) + SECTION_GAP
+		width = panelX - 4 + LABEL_W + CRAFT_PER_LINE * (ICON + GAP) + PAD
+		height = math.max(160, math.max(y, craftY) + BOTTOM)
 	end
 
 	for i = b + 1, #buttonPool do buttonPool[i]:Hide() end
 	for i = l + 1, #labelPool do labelPool[i]:Hide() end
 
-	local width = panelX + LABEL_W + CRAFT_PER_LINE * (ICON + GAP) + PAD
-	local height = math.max(160, math.max(y, craftY) + BOTTOM)
 	UI:SetSize(width, height)
-	UI:SetScale(math.min(1, UIParent:GetWidth() * 0.96 / width, UIParent:GetHeight() * 0.94 / height))
+	UI:SetScale(math.min(1, UIParent:GetWidth() * 0.96 / (width + TAB_W), UIParent:GetHeight() * 0.94 / height))
 
+	emptyText:SetText(tab.empty)
 	emptyText:SetShown(#sections == 0)
-	footer:SetFormattedText("%d materials on %d characters", itemCount, #chars)
+
+	-- items owned in this tab, and their total auction value
+	local itemCount, value, seen = 0, 0, {}
+	for _, s in ipairs(sections) do
+		for _, id in ipairs(s.items) do
+			if counts[id] and not seen[id] then
+				seen[id] = true
+				itemCount = itemCount + 1
+				value = value + (Price(id) or 0) * counts[id].total
+			end
+		end
+	end
+	if tab.key == "materials" then
+		-- also crafted materials and their bought reagents
+		for id, entry in pairs(counts) do
+			if not seen[id] and not WRIT_OF[id] then
+				value = value + (Price(id) or 0) * entry.total
+			end
+		end
+	end
+	if value > 0 then
+		footer:SetFormattedText("%d %s on %d characters, worth %s at auction", itemCount, tab.noun, #chars, Money(value))
+	else
+		footer:SetFormattedText("%d %s on %d characters", itemCount, tab.noun, #chars)
+	end
 end
 
 local refreshQueued = false
@@ -526,6 +702,11 @@ events:SetScript("OnEvent", function(_, event)
 		local owner = {}
 		for _, name in ipairs({ "BagCacheUpdate", "MailCacheUpdate", "CharacterDeleted" }) do
 			Syndicator.CallbackRegistry:RegisterCallback(name, QueueRefresh, owner)
+		end
+		-- new prices after an auction house scan
+		local api = Auctionator and Auctionator.API and Auctionator.API.v1
+		if api and api.RegisterForDBUpdate then
+			pcall(api.RegisterForDBUpdate, "GatherStats", QueueRefresh)
 		end
 	elseif event == "GET_ITEM_INFO_RECEIVED" and namesPending then
 		QueueRefresh()

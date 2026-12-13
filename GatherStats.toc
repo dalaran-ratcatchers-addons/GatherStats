@@ -5,6 +5,7 @@
 ## Version: @project-version@
 ## IconTexture: Interface\Icons\inv_ore_copper_01
 ## Dependencies: Syndicator
+## OptionalDeps: Auctionator
 ## SavedVariables: GatherStatsDB
 ## AddonCompartmentFunc: GatherStats_Toggle
 
